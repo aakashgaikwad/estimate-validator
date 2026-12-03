@@ -47,7 +47,7 @@ button.o{background:transparent;color:var(--ac);border:1px solid var(--ac)}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
-var F=[['total','एकूण अंदाजित किंमत (₹)'],['works','कामांची किंमत (₹)'],['royalty','स्वामित्वधन (₹)'],['ins','विमा (₹)'],['gst','GST (₹)'],['storage','पुनर्स्थापित पाणीसाठा (TCM)'],['norm','प्रचलित मापदंड प्रति TCM (₹)'],['age','बांधकामाचे वय (वर्षे)'],['lastrep','मागील दुरुस्तीला किती वर्षे (नसल्यास रिकामे)'],['micron','HDPE शीट जाडी (मायक्रॉन)']];
+var F=[['total','एकूण अंदाजित किंमत (₹)'],['works','कामांची किंमत (₹)'],['royalty','स्वामित्वधन (₹)'],['ins','विमा (₹)'],['cont','आकस्मिक खर्च (₹)'],['gst','GST (₹)'],['storage','पुनर्स्थापित पाणीसाठा (TCM)'],['norm','प्रचलित मापदंड प्रति TCM (₹)'],['age','बांधकामाचे वय (वर्षे)'],['lastrep','मागील दुरुस्तीला किती वर्षे (नसल्यास रिकामे)'],['micron','HDPE शीट जाडी (मायक्रॉन)']];
 var $=function(i){return document.getElementById(i)};
 $('fields').innerHTML=F.map(function(x){return '<label>'+x[1]+'<input type="number" step="any" id="'+x[0]+'"></label>'}).join('');
 function set(k,v){if(v!==''&&v!=null)$(k).value=v}
@@ -66,8 +66,23 @@ $('demo').onclick=function(){
  $('msg').textContent='नमुना आकडे भरले. बांधकामाचे वय व मागील दुरुस्ती भरून "तपासा" दाबा.';
 };
 
+function parseText(t){
+ var N='([\\d,]+(?:\\.\\d+)?)',R='(?:₹|Rs\\.?)?\\s*',P={};
+ var g=function(re){var m=t.match(new RegExp(re,'i'));return m?m[1].replace(/,/g,''):''};
+ P.total=g('Grand\\s+Total\\s*'+R+N)||g('Total\\s+(?:Rs\\.?)\\s*'+N);
+ P.works=g('Total\\s*'+R+N+'\\s*Add\\s*1\\s*%')||g('Works[^0-9]{0,15}'+N);
+ P.royalty=g('Add\\s+Royalty\\s*'+R+N)||g('Royalty[^0-9]{0,15}'+N);
+ P.ins=g('1\\s*%\\s*(?:for\\s*)?Insurance\\s*'+R+N);
+ P.cont=g('2\\s*%\\s*(?:for\\s*)?contingenc\\w*\\s*'+R+N);
+ P.gst=g('18\\s*%\\s*GST[^0-9]{0,8}'+N);
+ P.storage=g('Restored\\s+Storage\\s*'+N)||g('Storage\\s+Capacity\\s*:?\\s*'+N+'\\s*TCM');
+ P.norm=g('Current\\s+Norms?\\s*:?\\s*'+N)||g('([\\d,]{4,8})\\s*Per\\s*TCM');
+ P.micron=g('(\\d{3})\\s*micron');
+ P.age=g('age\\s+is\\s+(\\d+)\\s+years');
+ return P;
+}
 async function ocr(pdf,pgs,t){
- var done=/Restored\s+Storage/i.test(t)&&/Total\s+Rs/i.test(t);
+ var P0=parseText(t),done=!!(P0.total&&P0.storage);
  if(!pgs.length&&done)return '';
  if(typeof Tesseract==='undefined'){$('msg').textContent='OCR लोड झाले नाही. इंटरनेट तपासा किंवा आकडे हाताने भरा.';return ''}
  if(!done&&!pgs.length){for(var i=1;i<=Math.min(pdf.numPages,40);i++)pgs.push(await pdf.getPage(i))}
@@ -97,7 +112,7 @@ $('f').onchange=async function(e){
    if(s.trim().length<20){empty++;pgs.push(pg)}t+=' '+s;
   }
   t+=await ocr(pdf,pgs,t);
-  var g=function(re){var m=t.match(re);return m?m[1].replace(/,/g,''):''};
+  var P=parseText(t);for(var k in P)set(k,P[k]);if(/Inspection\s+Note|नरीकण\s*टपपणी|निरीक्षण\s*टिप्पणी/i.test(t))$('note').checked=true;var g=function(){return ''};
   set('total',g(/Total\s+Rs\.?\s*([\d,]+\.\d\d)/i));
   set('works',g(/Works[^0-9]{0,15}([\d,]+\.\d\d)/i));
   set('royalty',g(/Royalty[^0-9]{0,15}([\d,]+\.\d\d)/i));
@@ -113,14 +128,14 @@ $('f').onchange=async function(e){
 function rules(){
  var K=$('type').value==='k',G=K?GR2:GR1;
  var cl=function(p,k){return G+', भाग B, '+(K?k:p)};
- var R=[],total=num('total'),works=num('works'),roy=num('royalty')||0,ins=num('ins'),gst=num('gst'),st=num('storage'),norm=num('norm'),age=num('age'),last=num('lastrep'),mic=num('micron');
+ var R=[],total=num('total'),works=num('works'),roy=num('royalty')||0,cont=num('cont')||0,ins=num('ins'),gst=num('gst'),st=num('storage'),norm=num('norm'),age=num('age'),last=num('lastrep'),mic=num('micron');
  var add=function(id,src,label,status,detail){R.push({id:id,src:src,label:label,status:status,detail:detail})};
  var miss=function(v){return isNaN(v)};
  var tpL='रु. 50 लक्ष मर्यादा';
  if(miss(total))add('R1',PM,'अंदाजित किंमत रु. 50 लक्षांच्या आत',"REVIEW",'एकूण किंमत भरलेली नाही');
  else add('R1',PM,'अंदाजित किंमत रु. 50 लक्षांच्या आत',total<=5000000?'PASS':'FAIL','अंदाजित किंमत '+inr(total)+'; ' +tpL+' ₹50,00,000. PMKSY 2.0 पत्रानुसार 50 लक्षांपेक्षा जास्त निधी मिळणार नाही.');
  if(miss(total)||miss(st)||miss(norm)||st<=0)add('R2',cl('7(i)','(x)'),'प्रति TCM किंमत मापदंडाच्या 20% मर्यादेत','REVIEW','एकूण किंमत, साठा व मापदंड भरा');
- else{var per=total/st,lim=0.2*norm;add('R2',cl('7(i)','(x)')+' ; मापदंड: '+GRN,'प्रति TCM किंमत मापदंडाच्या 20% मर्यादेत',per<=lim?'PASS':'FAIL','प्रति TCM किंमत '+inr(per)+'; मर्यादा '+inr(lim)+' (मापदंड '+inr(norm)+' च्या 20%). कोणता मापदंड लागू आहे ते तपासा.')}
+ else{var per=total/st,lim=0.2*norm;add('R2',cl('7(i)','(x)')+' ; मापदंड: '+GRN,'प्रति TCM किंमत मापदंडाच्या 20% मर्यादेत',per<=lim?'PASS':'FAIL','प्रति TCM किंमत '+inr(per)+' ('+(100*per/norm).toFixed(2)+'% मापदंडाचे); मर्यादा '+inr(lim)+' (मापदंड '+inr(norm)+' च्या 20%). कोणता मापदंड लागू आहे ते तपासा.')}
  if(miss(age))add('R3',cl('4','(vi)'),'बांधकामास किमान 10 वर्षे झालेली आहेत','REVIEW','वय भरलेले नाही');
  else add('R3',cl('4','(vi)'),'बांधकामास किमान 10 वर्षे झालेली आहेत',age>=10?'PASS':'FAIL','वय '+age+' वर्षे. नैसर्गिक आपत्तीमुळे नुकसान असल्यास प्रादेशिक जलसंधारण अधिकाऱ्याच्या मान्यतेने 10 वर्षांची अट कमी करता येते.');
  if(miss(last))add('R4',cl('4','(vi)'),'मागील 5 वर्षांत दुरुस्ती झालेली नाही','PASS','मागील दुरुस्ती नोंदलेली नाही');
@@ -133,8 +148,8 @@ function rules(){
  if(!miss(works)){
   var sub=works+roy,tol=2;
   if(!miss(ins)){var e=0.01*works;add('R7','अंदाजपत्रक गणित (शा.नि. नाही)','विमा हा कामांच्या किमतीच्या 1% आहे',Math.abs(ins-e)<=tol?'PASS':'FAIL','भरलेला '+inr(ins)+', अपेक्षित '+inr(e))}
-  if(!miss(gst)){var g=0.18*sub;add('R8','अंदाजपत्रक गणित (शा.नि. नाही)','GST हा (कामे + स्वामित्वधन) च्या 18% आहे',Math.abs(gst-g)<=tol?'PASS':'FAIL','भरलेला '+inr(gst)+', अपेक्षित '+inr(g))}
-  if(!miss(total)&&!miss(ins)&&!miss(gst)){var s=sub+ins+gst;add('R9','अंदाजपत्रक गणित (शा.नि. नाही)','एकूण किंमत भागांच्या बेरजेइतकी आहे',Math.abs(total-s)<=tol?'PASS':'FAIL','भागांची बेरीज '+inr(s)+', एकूण '+inr(total))}
+  if(!miss(gst)){var bs=[['कामांची किंमत',works],['कामे + स्वामित्वधन',works+roy],['कामे + विमा + आकस्मिक',works+(ins||0)+cont],['कामे + विमा + आकस्मिक + स्वामित्वधन',works+(ins||0)+cont+roy]],hit=null;bs.forEach(function(b){if(!hit&&Math.abs(gst-0.18*b[1])<=tol)hit=b});add('R8','अंदाजपत्रक गणित (शा.नि. नाही)','GST हा 18% आहे',hit?'PASS':'FAIL',hit?'GST हा "'+hit[0]+'" च्या 18% आहे ('+inr(gst)+')':'भरलेला '+inr(gst)+'; कोणत्याही ज्ञात आधारावर 18% जुळत नाही (कामांवर अपेक्षित '+inr(0.18*works)+')');if(cont){var ec=0.02*works;add('R7b','अंदाजपत्रक गणित (शा.नि. नाही)','आकस्मिक खर्च कामांच्या 2% आहे',Math.abs(cont-ec)<=tol?'PASS':'FAIL','भरलेला '+inr(cont)+', अपेक्षित '+inr(ec))}}
+  if(!miss(total)&&!miss(ins)&&!miss(gst)){var s=sub+ins+gst+cont;add('R9','अंदाजपत्रक गणित (शा.नि. नाही)','एकूण किंमत भागांच्या बेरजेइतकी आहे',Math.abs(total-s)<=tol?'PASS':'FAIL','भागांची बेरीज '+inr(s)+', एकूण '+inr(total))}
  }
  var ph=$('photos').checked,nt=$('note').checked,sg=$('single').checked;
  add('R10',cl('7(vii)','(xiii)'),'जिओटॅग फोटो: कामापूर्वी, दरम्यान व नंतर',ph?'PASS':'FAIL',ph?'खात्री केली':'खात्री नाही');
