@@ -45,6 +45,7 @@ button.o{background:transparent;color:var(--ac);border:1px solid var(--ac)}
 <div class="c" id="out" hidden><h2>3. तपासणी अहवाल</h2><div id="sum" class="s"></div><div id="list"></div></div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
 var F=[['total','एकूण अंदाजित किंमत (₹)'],['works','कामांची किंमत (₹)'],['royalty','स्वामित्वधन (₹)'],['ins','विमा (₹)'],['gst','GST (₹)'],['storage','पुनर्स्थापित पाणीसाठा (TCM)'],['norm','प्रचलित मापदंड प्रति TCM (₹)'],['age','बांधकामाचे वय (वर्षे)'],['lastrep','मागील दुरुस्तीला किती वर्षे (नसल्यास रिकामे)'],['micron','HDPE शीट जाडी (मायक्रॉन)']];
 var $=function(i){return document.getElementById(i)};
@@ -65,16 +66,37 @@ $('demo').onclick=function(){
  $('msg').textContent='नमुना आकडे भरले. बांधकामाचे वय व मागील दुरुस्ती भरून "तपासा" दाबा.';
 };
 
+async function ocr(pdf,pgs,t){
+ var done=/Restored\s+Storage/i.test(t)&&/Total\s+Rs/i.test(t);
+ if(!pgs.length&&done)return '';
+ if(typeof Tesseract==='undefined'){$('msg').textContent='OCR लोड झाले नाही. इंटरनेट तपासा किंवा आकडे हाताने भरा.';return ''}
+ if(!done&&!pgs.length){for(var i=1;i<=Math.min(pdf.numPages,40);i++)pgs.push(await pdf.getPage(i))}
+ var out='',w;
+ try{
+  w=await Tesseract.createWorker('eng');
+  for(var j=0;j<pgs.length;j++){
+   $('msg').textContent='OCR सुरू आहे: पान '+(j+1)+' / '+pgs.length+' (थोडा वेळ लागेल)…';
+   var vp=pgs[j].getViewport({scale:2}),cv=document.createElement('canvas');
+   cv.width=vp.width;cv.height=vp.height;
+   await pgs[j].render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+   var r=await w.recognize(cv);out+=' '+r.data.text;
+  }
+ }catch(err){$('msg').textContent='OCR अयशस्वी ('+err.message+'). आकडे हाताने भरा.'}
+ if(w)await w.terminate();
+ return out;
+}
+
 $('f').onchange=async function(e){
  var file=e.target.files[0];if(!file)return;
  $('msg').textContent='PDF वाचत आहे…';
  try{
   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  var pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,t='',empty=0;
+  var pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,t='',empty=0,pgs=[];
   for(var p=1;p<=pdf.numPages;p++){
    var pg=await pdf.getPage(p),tc=await pg.getTextContent(),s=tc.items.map(function(i){return i.str}).join(' ');
-   if(s.trim().length<20)empty++;t+=' '+s;
+   if(s.trim().length<20){empty++;pgs.push(pg)}t+=' '+s;
   }
+  t+=await ocr(pdf,pgs,t);
   var g=function(re){var m=t.match(re);return m?m[1].replace(/,/g,''):''};
   set('total',g(/Total\s+Rs\.?\s*([\d,]+\.\d\d)/i));
   set('works',g(/Works[^0-9]{0,15}([\d,]+\.\d\d)/i));
@@ -84,7 +106,7 @@ $('f').onchange=async function(e){
   set('storage',g(/Restored\s+Storage\s*([\d.]+)/i));
   set('norm',g(/([\d,]{4,8})\s*Per\s*TCM/i));
   set('micron',g(/(\d{3})\s*micron/i));
-  $('msg').textContent='एकूण '+pdf.numPages+' पाने वाचली ('+empty+' स्कॅन/न वाचता येणारी). मिळालेले आकडे भरले; कृपया तपासा व उर्वरित भरा.';
+  $('msg').textContent='एकूण '+pdf.numPages+' पाने वाचली ('+empty+' स्कॅन पाने OCR ने वाचली). मिळालेले आकडे भरले; OCR चुकू शकते, कृपया प्रत्येक आकडा तपासा व उर्वरित भरा.';
  }catch(err){$('msg').textContent='ही PDF वाचता आली नाही ('+err.message+'). आकडे हाताने भरा.'}
 };
 
